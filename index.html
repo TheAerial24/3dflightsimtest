@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D Flight Demo - Ejection Seat Edition</title>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: 'Courier New', Courier, monospace; touch-action: none; }
+    #canvas-container { width: 100vw; height: 100vh; display: block; }
+
+    /* HUD */
+    #hud {
+      position: absolute;
+      top: 20px; left: 20px;
+      color: #0f0; background: rgba(0, 0, 0, 0.5);
+      padding: 15px; border-radius: 8px;
+      pointer-events: none; user-select: none;
+      border: 2px solid #0f0; box-shadow: 0 0 10px #0f0;
+      z-index: 10; min-width: 150px;
+    }
+    .hud-row { margin-bottom: 5px; font-weight: bold; display: flex; justify-content: space-between; }
+    .hud-label { margin-right: 10px; }
+    .warning { color: red; animation: blink 0.5s infinite; display: none; text-align: center; margin-top: 5px;}
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* Help */
+    #controls-help {
+      position: absolute; top: 20px; right: 20px;
+      text-align: right; color: white; background: rgba(0, 0, 0, 0.5);
+      padding: 10px; border-radius: 5px; font-family: sans-serif; font-size: 12px;
+      pointer-events: none; z-index: 10; display: none;
+    }
+    @media (min-width: 800px) { #controls-help { display: block; } }
+
+    /* Overlays */
+    #overlay-msg, #start-screen, #pause-msg {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: white; font-family: sans-serif; font-weight: bold;
+      background: rgba(0,0,0,0.8); padding: 30px; border-radius: 10px;
+      text-align: center; z-index: 20; cursor: pointer;
+      border: 2px solid white; max-width: min(560px, calc(100vw - 40px));
+    }
+    #overlay-msg { display: none; font-size: 24px; }
+    #pause-msg { display: none; font-size: 28px; z-index: 25; }
+    #start-screen { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+
+    h1 { margin: 0 0 10px 0; font-size: 28px; text-transform: uppercase; color: #87CEEB; }
+    p { margin: 5px 0; color: #ddd; }
+    .key { background: #333; padding: 2px 6px; border-radius: 4px; border: 1px solid #666; font-family: monospace; }
+    .btn-start {
+      margin-top: 20px; padding: 10px 30px; font-size: 20px;
+      background: #2196F3; color: white; border: none; border-radius: 5px; cursor: pointer;
+    }
+    .btn-start:hover { background: #1976D2; }
+
+    /* Touch controls */
+    .touch-control { position: absolute; z-index: 15; user-select: none; touch-action: none; }
+    #throttle-container {
+      bottom: 40px; left: 40px; width: 40px; height: 200px;
+      background: rgba(0, 0, 0, 0.3); border: 2px solid rgba(255, 255, 255, 0.3); border-radius: 20px;
+    }
+    #throttle-fill {
+      position: absolute; bottom: 0; left: 0; width: 100%; height: 0%;
+      background: #ffcc00; border-radius: 18px; pointer-events: none;
+    }
+    #throttle-label {
+      position: absolute; top: -25px; left: 0; width: 100%; text-align: center;
+      color: white; font-weight: bold; font-size: 12px; text-shadow: 1px 1px 0 #000;
+    }
+    #reset-btn {
+      bottom: 20px; right: 20px; width: 44px; height: 44px;
+      background: rgba(255, 0, 0, 0.5); border: 2px solid white; border-radius: 10px;
+      color: white; display: flex; align-items: center; justify-content: center;
+      font-weight: bold; cursor: pointer; font-family: sans-serif;
+    }
+    #eject-btn {
+      bottom: 80px; right: 20px; width: 44px; height: 44px;
+      background: rgba(255, 255, 0, 0.5); border: 2px solid white; border-radius: 10px;
+      color: black; display: flex; align-items: center; justify-content: center;
+      font-weight: bold; cursor: pointer; font-family: sans-serif; font-size: 20px;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+</head>
+<body>
+
+<div id="hud">
+  <div class="hud-row"><span class="hud-label">SPD:</span> <span id="speed-display">0</span> kts</div>
+  <div class="hud-row"><span class="hud-label">ALT:</span> <span id="alt-display">0</span> ft</div>
+  <div class="hud-row"><span class="hud-label">HDG:</span> <span id="hdg-display">0</span>°</div>
+  <div class="hud-row"><span class="hud-label">THR:</span> <span id="thr-display">0</span>%</div>
+  <div class="hud-row"><span class="hud-label">G:</span> <span id="g-display">1.0</span></div>
+  <div class="hud-row"><span class="hud-label">GEAR:</span> <span id="gear-display">DWN</span></div>
+  <div id="stall-warning" class="warning">STALL</div>
+  <div id="pullup-warning" class="warning">PULL UP</div>
+  <div id="eject-warning" class="warning" style="color:yellow; border-color:yellow;">EJECTED</div>
+</div>
+
+<div id="controls-help">
+  <b>Controls:</b><br>
+  <span class="key">W</span> / <span class="key">S</span> - Throttle (Hold W)<br>
+  <span class="key">A</span> - Afterburner (Hold)<br>
+  <span class="key">Space</span> - Air Brake<br>
+  <span class="key">G</span> - Gear<br>
+  <span class="key">F</span> - Flares<br>
+  <span class="key">Y</span> - EJECTION SEAT<br>
+  <span class="key">P</span> - Pause<br>
+  Arrows - Pitch/Roll<br>
+  <span class="key">Q</span> / <span class="key">E</span> - Rudder
+</div>
+
+<div id="start-screen" onclick="startGame()">
+  <h1>Flight Demo</h1>
+  <p>Click to Start</p>
+  <p><span class="key">W</span> Throttle | <span class="key">Y</span> Eject</p>
+  <p>Arrows to Fly</p>
+  <button class="btn-start">START FLIGHT</button>
+</div>
+
+<div id="overlay-msg" onclick="resetPlane()">CRASH<br>Tap to Restart</div>
+<div id="pause-msg" onclick="togglePause()">PAUSED</div>
+
+<div id="throttle-container" class="touch-control">
+  <div id="throttle-label">THR</div>
+  <div id="throttle-fill"></div>
+</div>
+
+<div id="reset-btn" class="touch-control" onclick="resetPlane()">↻</div>
+<div id="eject-btn" class="touch-control" onclick="triggerEjection()">⚠️</div>
+
+<div id="canvas-container"></div>
+
+<script>
+/* =========================
+   Globals
+========================= */
+let scene, camera, renderer, clock;
+let plane;
+let gameActive = false;
+let paused = false;
+
+// Physics & Sim State
+const PHYSICS = {
+    mass: 3490, gravity: 9.80, airDensity: 1.225, wingArea: 24.0,
+    dragCoeffZero: 0.020, inducedDragFactor: 0.06, liftSlope: 7.5,
+    maxThrust: 70000, stallAngle: 0.49
+};
+
+let sim = {};
+let input = { pitch: 0, roll: 0, yaw: 0, throttle: 0 };
+let keys = {};
+
+// Ejection State
+let ejectSim = {
+    active: false,
+    timer: 0,
+    seatPos: new THREE.Vector3(),
+    seatVel: new THREE.Vector3(),
+    seatQuat: new THREE.Quaternion(),
+    canopyPos: new THREE.Vector3(),
+    canopyVel: new THREE.Vector3(),
+    canopyQuat: new THREE.Quaternion()
+};
+let seatMesh, canopyMesh, parachuteMesh;
+
+const VISUALS = {
+  colors: { fuselage: 0xb0b7c0, glass: 0x112244, exhaust: 0x444444 }
+};
+
+/* =========================
+   Textures & Particles
+========================= */
+function createSoftTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(canvas);
+}
+const particleTexture = createSoftTexture();
+let particles = [];
+
+function spawnSmoke(pos, scale=1.0) {
+    const mat = new THREE.SpriteMaterial({ map: particleTexture, color: 0xaaaaaa, transparent: true, opacity: 0.6 });
+    const s = new THREE.Sprite(mat);
+    s.position.copy(pos);
+    const sz = (1 + Math.random()) * scale;
+    s.scale.set(sz, sz, sz);
+    scene.add(s);
+    particles.push({ mesh: s, life: 2.0, age: 0, vel: new THREE.Vector3((Math.random()-0.5), 1, (Math.random()-0.5)) });
+}
+
+/* =========================
+   Initialization
+========================= */
+function init() {
+  const container = document.getElementById('canvas-container');
+  clock = new THREE.Clock();
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87CEEB);
+  scene.fog = new THREE.Fog(0xbfd5ff, 2000, 20000);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  container.appendChild(renderer.domElement);
+
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 30000);
+
+  // Lighting
+  scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(100, 500, 200);
+  sun.castShadow = true;
+  scene.add(sun);
+
+  // Ground
+  const groundGeo = new THREE.PlaneGeometry(40000, 40000);
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x3a5f0b, roughness: 0.9 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI/2;
+  ground.position.y = -0.1;
+  scene.add(ground);
+  
+  // Runway
+  const rwGeo = new THREE.PlaneGeometry(200, 4000);
+  const rwMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.6 });
+  const rw = new THREE.Mesh(rwGeo, rwMat);
+  rw.rotation.x = -Math.PI/2;
+  rw.position.y = 0.1;
+  scene.add(rw);
+
+  createJet();
+  
+  // Create Ejection Objects (Hidden initially)
+  createEjectionObjects();
+
+  window.addEventListener('resize', () => {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+  });
+
+  document.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if(e.code === 'KeyP') togglePause();
+      if(e.code === 'KeyG') toggleGear();
+      if(e.code === 'KeyY') triggerEjection();
+  });
+  document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+  animate();
+}
+
+function startGame() {
+    document.getElementById('start-screen').style.display = 'none';
+    gameActive = true;
+    resetPlane();
+}
+
+function resetPlane() {
+    sim = {
+        pos: new THREE.Vector3(0, 2, 1200),
+        vel: new THREE.Vector3(0, 0, 0),
+        quat: new THREE.Quaternion(),
+        rotVel: new THREE.Vector3(),
+        crashed: false,
+        gear: 1.0,
+        airBrake: false,
+        afterburner: false
+    };
+    input.throttle = 0;
+    
+    // Reset Ejection
+    ejectSim.active = false;
+    document.getElementById('eject-warning').style.display = 'none';
+    if(seatMesh) { seatMesh.visible = false; parachuteMesh.visible = false; canopyMesh.visible = false; }
+    if(plane) { plane.visible = true; plane.userData.canopy.visible = true; } // Show plane canopy
+    camera.position.set(0, 5, 15);
+    camera.lookAt(0, 0, 0);
+    document.getElementById('overlay-msg').style.display = 'none';
+}
+
+function togglePause() {
+    if(!gameActive) return;
+    paused = !paused;
+    document.getElementById('pause-msg').style.display = paused ? 'block' : 'none';
+}
+
+/* =========================
+   Aircraft Mesh
+========================= */
+function createJet() {
+    const group = new THREE.Group();
+    
+    // Fuselage
+    const fuseGeo = new THREE.ConeGeometry(0.8, 12, 16);
+    fuseGeo.rotateX(Math.PI/2);
+    const fuseMat = new THREE.MeshStandardMaterial({ color: VISUALS.colors.fuselage, roughness: 0.4 });
+    const fuselage = new THREE.Mesh(fuseGeo, fuseMat);
+    group.add(fuselage);
+
+    // Wings
+    const wingGeo = new THREE.BoxGeometry(8, 0.1, 2.5);
+    wingGeo.translate(0, 0, 1);
+    const wings = new THREE.Mesh(wingGeo, fuseMat);
+    group.add(wings);
+
+    // Stabilizers
+    const stabGeo = new THREE.BoxGeometry(4, 0.1, 1.5);
+    stabGeo.translate(0, 0, 4);
+    const stabs = new THREE.Mesh(stabGeo, fuseMat);
+    group.add(stabs);
+
+    const tailGeo = new THREE.BoxGeometry(0.1, 2.5, 2);
+    tailGeo.translate(0, 1.2, 4);
+    const tail = new THREE.Mesh(tailGeo, fuseMat);
+    group.add(tail);
+
+    // Canopy (Separate for ejection)
+    const canGeo = new THREE.CapsuleGeometry(0.55, 1.2, 4, 8);
+    canGeo.rotateX(Math.PI/2);
+    const canMat = new THREE.MeshStandardMaterial({ color: VISUALS.colors.glass, metalness: 0.8, roughness: 0.1 });
+    const canopy = new THREE.Mesh(canGeo, canMat);
+    canopy.position.set(0, 0.6, -1);
+    group.add(canopy);
+    group.userData.canopy = canopy; // Store ref
+
+    // Afterburner glow
+    const abGeo = new THREE.ConeGeometry(0.4, 2, 8);
+    abGeo.rotateX(-Math.PI/2);
+    abGeo.translate(0, 0, 6.5);
+    const abMat = new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0 });
+    const ab = new THREE.Mesh(abGeo, abMat);
+    group.add(ab);
+    group.userData.ab = ab;
+
+    scene.add(group);
+    plane = group;
+}
+
+function createEjectionObjects() {
+    // 1. Seat & Pilot
+    seatMesh = new THREE.Group();
+    const chair = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.6), new THREE.MeshStandardMaterial({color: 0x333333}));
+    const pilotBody = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.4), new THREE.MeshStandardMaterial({color: 0x556622}));
+    const pilotHead = new THREE.Mesh(new THREE.SphereGeometry(0.25), new THREE.MeshStandardMaterial({color: 0xffffff}));
+    pilotBody.position.z = -0.2;
+    pilotHead.position.set(0, 0.6, -0.2);
+    seatMesh.add(chair, pilotBody, pilotHead);
+    seatMesh.visible = false;
+    scene.add(seatMesh);
+
+    // 2. Canopy (Flying off)
+    canopyMesh = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.55, 1.2, 4, 8),
+        new THREE.MeshStandardMaterial({ color: VISUALS.colors.glass, metalness: 0.8, roughness: 0.1 })
+    );
+    canopyMesh.geometry.rotateX(Math.PI/2);
+    canopyMesh.visible = false;
+    scene.add(canopyMesh);
+
+    // 3. Parachute
+    parachuteMesh = new THREE.Group();
+    const chuteGeo = new THREE.SphereGeometry(3, 16, 16, 0, Math.PI * 2, 0, Math.PI/2);
+    const chuteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const chute = new THREE.Mesh(chuteGeo, chuteMat);
+    chute.position.y = 4;
+    
+    // Cords
+    const cordMat = new THREE.LineBasicMaterial({color: 0x000000});
+    const cordsGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(3, 4, 0), new THREE.Vector3(0,0,0),
+        new THREE.Vector3(-3, 4, 0), new THREE.Vector3(0,0,0),
+        new THREE.Vector3(0, 4, 3), new THREE.Vector3(0,0,0),
+        new THREE.Vector3(0, 4, -3), new THREE.Vector3(0,0,0),
+    ]);
+    const cords = new THREE.LineSegments(cordsGeo, cordMat);
+    
+    parachuteMesh.add(chute, cords);
+    parachuteMesh.visible = false;
+    scene.add(parachuteMesh);
+}
+
+/* =========================
+   Logic: Ejection
+========================= */
+function triggerEjection() {
+    if(ejectSim.active || !gameActive || sim.crashed) return;
+
+    ejectSim.active = true;
+    ejectSim.timer = 0;
+
+    // 1. Initial State for Ejected Objects based on Plane
+    ejectSim.seatPos.copy(plane.position);
+    ejectSim.seatQuat.copy(plane.quaternion);
+    ejectSim.seatVel.copy(sim.vel);
+    
+    // Rocket Seat Upwards relative to plane orientation
+    const upDir = new THREE.Vector3(0, 1, 0).applyQuaternion(sim.quat);
+    ejectSim.seatVel.addScaledVector(upDir, 40); // 40m/s ejection force
+
+    // Canopy State
+    ejectSim.canopyPos.copy(plane.position).addScaledVector(upDir, 0.5);
+    ejectSim.canopyQuat.copy(plane.quaternion);
+    ejectSim.canopyVel.copy(sim.vel).addScaledVector(upDir, 15).addScaledVector(new THREE.Vector3(0,0,1).applyQuaternion(sim.quat), -5);
+
+    // Rotation spin for canopy
+    ejectSim.canopyRotVel = new THREE.Vector3(Math.random(), Math.random(), Math.random());
+
+    // 2. Hide Plane Canopy, Show debris
+    plane.userData.canopy.visible = false;
+    seatMesh.visible = true;
+    canopyMesh.visible = true;
+
+    // 3. UI
+    document.getElementById('eject-warning').style.display = 'block';
+}
+
+function updateEjection(dt) {
+    if(!ejectSim.active) return;
+    
+    ejectSim.timer += dt;
+
+    // -- Update Canopy --
+    ejectSim.canopyVel.y -= 9.8 * dt; // Gravity
+    ejectSim.canopyVel.multiplyScalar(0.99); // Drag
+    ejectSim.canopyPos.addScaledVector(ejectSim.canopyVel, dt);
+    
+    const rotQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        ejectSim.canopyRotVel.x*dt, ejectSim.canopyRotVel.y*dt, ejectSim.canopyRotVel.z*dt
+    ));
+    ejectSim.canopyQuat.multiply(rotQ);
+
+    canopyMesh.position.copy(ejectSim.canopyPos);
+    canopyMesh.quaternion.copy(ejectSim.canopyQuat);
+
+    // -- Update Seat --
+    let drag = 0.99;
+    let gravity = 9.8;
+
+    // Parachute deployment after 1.0 second
+    if(ejectSim.timer > 1.0) {
+        parachuteMesh.visible = true;
+        parachuteMesh.position.copy(ejectSim.seatPos);
+        drag = 0.85; // High drag
+        // Orient chute up
+        parachuteMesh.quaternion.slerp(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0), 0), dt * 2);
+    } else {
+        // Rocket Smoke
+        spawnSmoke(ejectSim.seatPos.clone(), 0.5);
+    }
+
+    ejectSim.seatVel.y -= gravity * dt;
+    ejectSim.seatVel.multiplyScalar(drag);
+    ejectSim.seatPos.addScaledVector(ejectSim.seatVel, dt);
+
+    // Ground collision for seat
+    if(ejectSim.seatPos.y < 0) {
+        ejectSim.seatPos.y = 0;
+        ejectSim.seatVel.set(0,0,0);
+    }
+
+    seatMesh.position.copy(ejectSim.seatPos);
+    
+    if(ejectSim.timer < 1.0) {
+        // Keep seat aligned with velocity or initial quaternion
+        seatMesh.quaternion.copy(ejectSim.seatQuat);
+    } else {
+        // Hang under chute (dangle slightly)
+        seatMesh.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,0)), dt);
+    }
+
+    // -- Camera Follows Seat --
+    const camOffset = new THREE.Vector3(0, 5, 15);
+    if(ejectSim.timer > 1.0) camOffset.set(0, 2, 25); // Zoom out for chute
+    
+    const targetCamPos = ejectSim.seatPos.clone().add(camOffset);
+    camera.position.lerp(targetCamPos, dt * 3);
+    camera.lookAt(ejectSim.seatPos);
+}
+
+/* =========================
+   Physics Loop
+========================= */
+function updatePhysics(dt) {
+    if(sim.crashed) return;
+
+    // Inputs
+    let throttleTarget = input.throttle;
+    if(keys['KeyW']) input.throttle = Math.min(1, input.throttle + 0.5 * dt);
+    if(keys['KeyS']) input.throttle = Math.max(0, input.throttle - 0.5 * dt);
+    sim.afterburner = keys['KeyA'];
+    sim.airBrake = keys['Space'];
+
+    // If ejected, plane loses control
+    let pitchInput = 0, rollInput = 0, yawInput = 0;
+    if(!ejectSim.active) {
+        if(keys['ArrowDown']) pitchInput = 1;
+        if(keys['ArrowUp']) pitchInput = -1;
+        if(keys['ArrowRight']) rollInput = 1;
+        if(keys['ArrowLeft']) rollInput = -1;
+        if(keys['KeyQ']) yawInput = 1;
+        if(keys['KeyE']) yawInput = -1;
+    } else {
+        // Plane dives if empty
+        pitchInput = -0.5;
+        rollInput = 0.2;
+    }
+
+    // Orientation Vectors
+    const forward = new THREE.Vector3(0,0,-1).applyQuaternion(sim.quat);
+    const up = new THREE.Vector3(0,1,0).applyQuaternion(sim.quat);
+    const right = new THREE.Vector3(1,0,0).applyQuaternion(sim.quat);
+
+    const speed = sim.vel.length();
+    const aoa = (speed > 1) ? -sim.vel.clone().normalize().dot(up) : 0; // Simplified AOA
+
+    // Forces
+    const liftForce = up.clone().multiplyScalar(speed * speed * PHYSICS.liftSlope * (aoa + 0.1) * PHYSICS.airDensity);
+    const dragForce = sim.vel.clone().normalize().multiplyScalar(-1 * speed * speed * 0.02);
+    if(sim.airBrake) dragForce.multiplyScalar(3);
+
+    let thrustPower = input.throttle * PHYSICS.maxThrust;
+    if(sim.afterburner) thrustPower *= 1.5;
+    const thrustForce = forward.clone().multiplyScalar(thrustPower);
+    
+    const gravityForce = new THREE.Vector3(0, -PHYSICS.gravity * PHYSICS.mass, 0);
+
+    const totalForce = new THREE.Vector3().add(liftForce).add(dragForce).add(thrustForce).add(gravityForce);
+    
+    // Acceleration
+    const acc = totalForce.clone().divideScalar(PHYSICS.mass);
+    sim.vel.addScaledVector(acc, dt);
+
+    // Rotation (Simplified)
+    const turnSpeed = speed * 0.0005; // Control authority depends on speed
+    const pitchRate = pitchInput * turnSpeed;
+    const rollRate = rollInput * turnSpeed * 2.0;
+    const yawRate = yawInput * turnSpeed * 0.5;
+
+    const rotQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitchRate, yawRate, -rollRate, 'YXZ'));
+    sim.quat.multiply(rotQ);
+    sim.quat.normalize();
+
+    // Position
+    sim.pos.addScaledVector(sim.vel, dt);
+
+    // Ground Collision
+    if(sim.pos.y < 0) {
+        sim.crashed = true;
+        sim.pos.y = 0;
+        document.getElementById('overlay-msg').innerHTML = "CRASHED<br>Tap to Reset";
+        document.getElementById('overlay-msg').style.display = 'block';
+        
+        // Explosion effects
+        spawnSmoke(sim.pos, 5);
+        spawnSmoke(sim.pos, 4);
+    }
+
+    // Update Plane Mesh
+    plane.position.copy(sim.pos);
+    plane.quaternion.copy(sim.quat);
+    
+    // Update Gear Visuals (Simple toggle)
+    if(keys['KeyG'] && !ejectSim.active) sim.gear = (sim.gear > 0.5) ? 0 : 1;
+    document.getElementById('gear-display').innerText = sim.gear > 0.5 ? "DWN" : "UP";
+
+    // Update Particles
+    if(sim.afterburner && !ejectSim.active) spawnSmoke(plane.position.clone().addScaledVector(forward, -6), 0.5);
+    plane.userData.ab.opacity = sim.afterburner ? 0.8 : 0;
+}
+
+function toggleGear() { sim.gear = (sim.gear > 0.5) ? 0 : 1; }
+
+function updateHUD() {
+    const spd = (sim.vel.length() * 1.94).toFixed(0);
+    const alt = (sim.pos.y * 3.28).toFixed(0);
+    document.getElementById('speed-display').innerText = spd;
+    document.getElementById('alt-display').innerText = alt;
+    document.getElementById('thr-display').innerText = (input.throttle*100).toFixed(0);
+    document.getElementById('throttle-fill').style.height = (input.throttle*100) + '%';
+
+    // Warnings
+    const stall = document.getElementById('stall-warning');
+    const pull = document.getElementById('pullup-warning');
+    
+    if(sim.vel.length() < 60 && sim.pos.y > 10) stall.style.display = 'block';
+    else stall.style.display = 'none';
+
+    if(sim.vel.y < -20 && sim.pos.y < 300) pull.style.display = 'block';
+    else pull.style.display = 'none';
+}
+
+function updateParticles(dt) {
+    for(let i=particles.length-1; i>=0; i--) {
+        const p = particles[i];
+        p.age += dt;
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.scale.multiplyScalar(1.02);
+        p.mesh.material.opacity = 0.6 * (1 - p.age/p.life);
+        if(p.age >= p.life) {
+            scene.remove(p.mesh);
+            particles.splice(i, 1);
+        }
+    }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  
+  if(gameActive && !paused) {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    
+    updatePhysics(dt);
+    updateEjection(dt);
+    updateParticles(dt);
+    updateHUD();
+
+    if(!ejectSim.active && !sim.crashed) {
+        // Standard chase camera
+        const relativeOffset = new THREE.Vector3(0, 3, 12).applyQuaternion(sim.quat);
+        const targetPos = sim.pos.clone().add(relativeOffset);
+        camera.position.lerp(targetPos, 0.1);
+        camera.lookAt(sim.pos.clone().add(new THREE.Vector3(0,0,-20).applyQuaternion(sim.quat)));
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+init();
+</script>
+</body>
+</html>
